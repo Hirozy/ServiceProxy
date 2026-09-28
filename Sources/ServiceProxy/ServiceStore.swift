@@ -12,7 +12,24 @@ final class ServiceStore: ObservableObject {
     @Published var notice: String?
     private var baseline = ProxyConfiguration()
     private let queue = DispatchQueue(label: "ServiceProxy.preferences", qos: .userInitiated)
-    private let preferences = NetworkPreferences()
+    private let preferences: any PreferencesBackend
+    private var pendingApplication: [String: NetworkService] = [:]
+
+    init(preferences: any PreferencesBackend = NetworkPreferences()) {
+        self.preferences = preferences
+    }
+
+    var needsApply: Bool { selection.flatMap { pendingApplication[$0] } != nil }
+
+    private var pendingNotice: String? {
+        needsApply ? "Settings saved, but not applied. Click Retry Apply." : nil
+    }
+
+    private func perform<T>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { continuation.resume(with: Result { try operation() }) }
+        }
+    }
 
     var visibleServices: [NetworkService] {
         locations.first { $0.id == locationID }?.services(in: services) ?? []
@@ -24,6 +41,12 @@ final class ServiceStore: ObservableObject {
     }
 
     private func load(_ snapshot: NetworkSnapshot) {
+        pendingApplication = pendingApplication.filter { id, pending in
+            snapshot.services.contains {
+                $0.id == id && $0.proxyProtocolEnabled == pending.proxyProtocolEnabled &&
+                NSDictionary(dictionary: $0.dictionary).isEqual(to: pending.dictionary)
+            }
+        }
         services = snapshot.services
         locations = snapshot.locations
         let id = locations.contains { $0.id == locationID } ? locationID : (locations.first { $0.isCurrent } ?? locations.first)?.id
@@ -37,24 +60,16 @@ final class ServiceStore: ObservableObject {
         selection = id
         draft = selected?.configuration ?? ProxyConfiguration()
         baseline = draft
-        notice = nil
+        notice = pendingNotice
     }
 
-    func refresh() {
+    func refresh() async {
         guard !busy else { return }
         busy = true
+        defer { busy = false }
         let preferences = preferences
-        queue.async {
-            let result = Result { try preferences.snapshot() }
-            DispatchQueue.main.async {
-                self.busy = false
-                switch result {
-                case .success(let snapshot):
-                    self.load(snapshot)
-                case .failure(let error): self.error = error.localizedDescription
-                }
-            }
-        }
+        do { load(try await perform { try preferences.snapshot() }) }
+        catch { self.error = error.localizedDescription }
     }
 
     func copy(from source: NetworkService) {
@@ -62,27 +77,47 @@ final class ServiceStore: ObservableObject {
         notice = "Copied from “\(source.name)”. Click Apply to save. Credentials are not copied."
     }
 
-    func revert() { draft = baseline; notice = nil }
+    func revert() { draft = baseline; notice = pendingNotice }
 
-    func apply() {
-        guard !busy, let service = selected else { return }
-        do { _ = try draft.validatedDictionary(preserving: service.dictionary) }
-        catch { self.error = error.localizedDescription; return }
+    func apply() async {
+        guard !busy, let service = selected, service.supportsProxies else { return }
+        let retry = !dirty ? pendingApplication[service.id] : nil
+        guard dirty || retry != nil else { return }
+        if retry == nil {
+            do { _ = try draft.validatedDictionary(preserving: service.dictionary) }
+            catch { self.error = error.localizedDescription; return }
+        }
         busy = true
         notice = nil
+        error = nil
+        defer { busy = false }
         let configuration = draft
         let preferences = preferences
-        queue.async {
-            let result = Result { try preferences.save(service: service, configuration: configuration); return try preferences.snapshot() }
-            DispatchQueue.main.async {
-                self.busy = false
-                switch result {
-                case .success(let snapshot):
-                    self.load(snapshot)
-                    self.notice = "Proxy settings saved and applied. Reconnect your VPN if it has not adopted the changes."
-                case .failure(let error): self.error = error.localizedDescription
-                }
+        do {
+            let outcome: SaveOutcome
+            if let retry {
+                try await perform { try preferences.retryApply(service: retry) }
+                outcome = SaveOutcome(savedService: retry, applicationError: nil)
+            } else {
+                outcome = try await perform { try preferences.save(service: service, configuration: configuration) }
             }
+            // Commit is authoritative even if apply or the following read fails.
+            let saved = outcome.savedService
+            if let index = services.firstIndex(where: { $0.id == saved.id }) { services[index] = saved }
+            pendingApplication[saved.id] = outcome.applicationError == nil ? nil : saved
+            if selection == saved.id {
+                draft = saved.configuration
+                baseline = draft
+            }
+            var message = outcome.applicationError.map {
+                "Settings saved, but not applied: \($0). Click Retry Apply."
+            } ?? "Proxy settings saved and applied. Reconnect your VPN if needed."
+            do { load(try await perform { try preferences.snapshot() }) }
+            catch { message += " Unable to refresh services: \(error.localizedDescription)" }
+            notice = message
+        } catch {
+            self.error = error.localizedDescription
+            notice = pendingNotice
         }
     }
 }

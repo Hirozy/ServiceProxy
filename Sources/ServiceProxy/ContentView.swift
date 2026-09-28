@@ -67,13 +67,13 @@ struct ContentView: View {
                     .accessibilityHidden(!store.busy)
             }
         }
-        .task { store.refresh() }
+        .task { await store.refresh() }
         .alert("Unable to Complete Operation", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK", role: .cancel) { store.error = nil }
         } message: { Text(store.error ?? "") }
         .confirmationDialog("Discard unsaved changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard Changes", role: .destructive) {
-                if pendingRefresh { store.refresh() }
+                if pendingRefresh { Task { await store.refresh() } }
                 else if changingLocation { store.selectLocation(pendingLocation) }
                 else { store.select(pendingSelection) }
                 changingLocation = false
@@ -101,7 +101,7 @@ struct ContentView: View {
 
     private func requestRefresh() {
         if store.dirty { changingLocation = false; pendingRefresh = true; confirmDiscard = true }
-        else { store.refresh() }
+        else { Task { await store.refresh() } }
     }
 
     private func editor(_ service: NetworkService) -> some View {
@@ -133,30 +133,33 @@ struct ContentView: View {
             if service.supportsProxies {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        ProxySection(title: "Manual Proxies") {
-                            EndpointRow(title: "HTTP", endpoint: $store.draft.http)
-                            Divider()
-                            EndpointRow(title: "HTTPS", endpoint: $store.draft.https)
-                            Divider()
-                            EndpointRow(title: "SOCKS", endpoint: $store.draft.socks)
-                        }
-                        ProxySection(title: "Automatic Proxies") {
-                            Toggle("Automatic Proxy Configuration (PAC)", isOn: $store.draft.pacEnabled)
-                            TextField("PAC URL", text: $store.draft.pacURL, prompt: Text("https://example.com/proxy.pac"))
-                                .textFieldStyle(.roundedBorder)
-                                .disabled(!store.draft.pacEnabled)
-                            Divider()
-                            Toggle("Auto Proxy Discovery", isOn: $store.draft.discoveryEnabled)
-                        }
-                        ProxySection(title: "Bypass These Addresses") {
-                            TextEditor(text: $store.draft.bypass)
-                                .font(.body)
-                                .frame(height: 65)
-                                .accessibilityLabel("Hosts and domains that bypass proxies")
-                            Toggle("Exclude simple hostnames", isOn: $store.draft.excludeSimpleHostnames)
-                        }
-                        Text("Separate hosts and domains with commas. Examples: localhost, 127.0.0.1, *.local.")
-                            .font(.caption).foregroundStyle(.secondary)
+                        Toggle("Use proxy settings for this service", isOn: $store.draft.protocolEnabled)
+                        Group {
+                            ProxySection(title: "Manual Proxies") {
+                                EndpointRow(title: "HTTP", endpoint: $store.draft.http)
+                                Divider()
+                                EndpointRow(title: "HTTPS", endpoint: $store.draft.https)
+                                Divider()
+                                EndpointRow(title: "SOCKS", endpoint: $store.draft.socks)
+                            }
+                            ProxySection(title: "Automatic Proxies") {
+                                Toggle("Automatic Proxy Configuration (PAC)", isOn: $store.draft.pacEnabled)
+                                TextField("PAC URL", text: $store.draft.pacURL, prompt: Text("https://example.com/proxy.pac"))
+                                    .textFieldStyle(.roundedBorder)
+                                    .disabled(!store.draft.pacEnabled)
+                                Divider()
+                                Toggle("Auto Proxy Discovery", isOn: $store.draft.discoveryEnabled)
+                            }
+                            ProxySection(title: "Bypass These Addresses") {
+                                TextEditor(text: $store.draft.bypass)
+                                    .font(.body)
+                                    .frame(height: 65)
+                                    .accessibilityLabel("Hosts and domains that bypass proxies")
+                                Toggle("Exclude simple hostnames", isOn: $store.draft.excludeSimpleHostnames)
+                            }
+                            Text("Separate hosts and domains with commas. Examples: localhost, 127.0.0.1, *.local.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.disabled(!store.draft.protocolEnabled)
                         if service.requiresAuthentication {
                             Label("Existing proxy authentication is preserved. This app does not edit or copy Keychain credentials.", systemImage: "key")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -184,8 +187,8 @@ struct ContentView: View {
                 }
                 Spacer(minLength: 8)
                 Button("Revert", action: store.revert).disabled(!store.dirty)
-                Button("Apply", action: store.apply)
-                    .buttonStyle(.borderedProminent).disabled(!store.dirty || !service.supportsProxies)
+                Button(store.needsApply && !store.dirty ? "Retry Apply" : "Apply") { Task { await store.apply() } }
+                    .buttonStyle(.borderedProminent).disabled((!store.dirty && !store.needsApply) || !service.supportsProxies)
                     .keyboardShortcut("s", modifiers: .command)
             }.padding(20)
         }

@@ -7,6 +7,7 @@ struct ProxyEndpoint: Equatable {
 }
 
 struct ProxyConfiguration: Equatable {
+    var protocolEnabled = true
     var http = ProxyEndpoint()
     var https = ProxyEndpoint()
     var socks = ProxyEndpoint()
@@ -17,7 +18,8 @@ struct ProxyConfiguration: Equatable {
     var bypass = ""
     private var originalBypassEntries: [String] = []
 
-    init(dictionary: [String: Any] = [:]) {
+    init(dictionary: [String: Any] = [:], protocolEnabled: Bool = true) {
+        self.protocolEnabled = protocolEnabled
         func endpoint(_ prefix: String) -> ProxyEndpoint {
             ProxyEndpoint(enabled: (dictionary[prefix + "Enable"] as? NSNumber)?.boolValue ?? false,
                           host: dictionary[prefix + "Proxy"] as? String ?? "",
@@ -35,6 +37,7 @@ struct ProxyConfiguration: Equatable {
     }
 
     var summary: String {
+        guard protocolEnabled else { return "Proxy Settings Disabled" }
         let names = [(http.enabled, "HTTP"), (https.enabled, "HTTPS"), (socks.enabled, "SOCKS"),
                      (pacEnabled, "PAC"), (discoveryEnabled, "Auto Discovery")].filter { $0.0 }.map { $0.1 }
         return names.isEmpty ? "Proxy Off" : names.joined(separator: " · ")
@@ -42,25 +45,33 @@ struct ProxyConfiguration: Equatable {
 
     func validatedDictionary(preserving original: [String: Any]) throws -> [String: Any] {
         var result = original
-        for (prefix, endpoint) in [("HTTP", http), ("HTTPS", https), ("SOCKS", socks)] {
+        let previous = ProxyConfiguration(dictionary: original)
+        for (prefix, endpoint, before) in [("HTTP", http, previous.http), ("HTTPS", https, previous.https), ("SOCKS", socks, previous.socks)] {
             let host = endpoint.host.trimmingCharacters(in: .whitespacesAndNewlines)
             let port = endpoint.port.trimmingCharacters(in: .whitespacesAndNewlines)
-            if endpoint.enabled {
+            if protocolEnabled && endpoint.enabled {
                 guard !host.isEmpty, !host.contains(where: { $0.isWhitespace }), !host.contains("://") else {
                     throw ProxyError.message("\(prefix) server must be a hostname or IP address without a scheme or spaces.")
                 }
                 guard let number = Int(port), (1...65535).contains(number) else {
                     throw ProxyError.message("\(prefix) port must be between 1 and 65535.")
                 }
-            } else if !port.isEmpty, Int(port).map({ (1...65535).contains($0) }) != true {
-                throw ProxyError.message("\(prefix) port must be between 1 and 65535, or empty.")
             }
             result[prefix + "Enable"] = endpoint.enabled ? 1 : 0
-            result[prefix + "Proxy"] = host.isEmpty ? nil : host
-            result[prefix + "Port"] = port.isEmpty ? nil : Int(port)
+            // Preserve untouched inactive values exactly, including zero ports
+            // and empty/missing keys supplied by the system.
+            if protocolEnabled && endpoint.enabled || endpoint.host != before.host {
+                result[prefix + "Proxy"] = host.isEmpty ? nil : host
+            }
+            if protocolEnabled && endpoint.enabled || endpoint.port != before.port {
+                if port.isEmpty { result[prefix + "Port"] = nil }
+                else if let number = Int(port) { result[prefix + "Port"] = number }
+                // An invalid unfinished port edit is not needed to disable a
+                // proxy; retain its previous stored port instead.
+            }
         }
         let url = pacURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if pacEnabled {
+        if protocolEnabled && pacEnabled {
             guard let parsed = URL(string: url), ["https", "http", "file"].contains(parsed.scheme?.lowercased() ?? ""),
                   parsed.scheme == "file" || parsed.host?.isEmpty == false else {
                 throw ProxyError.message("Enter a valid PAC URL (http, https, or file).")
@@ -93,8 +104,15 @@ struct NetworkService: Identifiable {
     let enabled: Bool
     let supportsProxies: Bool
     let dictionary: [String: Any]
+    var proxyProtocolEnabled = true
     var displayName: String { "\(name) · \(location)" }
-    var configuration: ProxyConfiguration { ProxyConfiguration(dictionary: dictionary) }
+    var configuration: ProxyConfiguration { ProxyConfiguration(dictionary: dictionary, protocolEnabled: proxyProtocolEnabled) }
+    func replacingProxy(with state: ProxyProtocolState) -> NetworkService {
+        NetworkService(id: id, name: name, interface: interface, location: location,
+                       isCurrentLocation: isCurrentLocation, enabled: enabled,
+                       supportsProxies: supportsProxies, dictionary: state.dictionary,
+                       proxyProtocolEnabled: state.enabled)
+    }
     var requiresAuthentication: Bool {
         ["HTTP", "HTTPS", "SOCKS"].contains { (dictionary[$0 + "ProxyAuthenticated"] as? NSNumber)?.boolValue == true }
     }
