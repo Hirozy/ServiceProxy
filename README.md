@@ -1,0 +1,56 @@
+# Service Proxy
+
+Service Proxy is a small macOS SwiftUI app for viewing and editing proxy settings per network service, including VPN services that do not have a proxy editor in System Settings.
+
+## Build and run
+
+Requires macOS 13 or later and Xcode or the Swift toolchain. There are no third-party dependencies.
+
+```sh
+make
+open "dist/Service Proxy.app"
+```
+
+| Command | Result |
+| --- | --- |
+| `make` or `make release` | Build `dist/Service Proxy.app` (release; the default) |
+| `make debug` | Build `dist/debug/Service Proxy.app` |
+| `make clean` | Remove the generated `.build` and `dist` directories |
+
+You can also open `Package.swift` in Xcode and run the `ServiceProxy` scheme. Local builds are ad-hoc signed. Distribution to other Macs requires Developer ID signing and notarization.
+
+## Use
+
+1. Choose a **Location** in the sidebar, then select a Wi-Fi, Ethernet, or VPN service. The current Location is selected by default. This filter does not change the system's active Location.
+2. Edit HTTP, HTTPS, SOCKS, PAC, auto-discovery, and bypass settings. **Copy From…** can copy settings from a service in any Location into the current draft; the menu groups services by Location.
+3. Click **Apply** (⌘S) to save. macOS may request administrator authorization. Copying and editing alone do not change the system configuration.
+
+**Revert** discards the current draft. **Refresh** reads the system configuration again. Switching services or Locations, or refreshing, prompts before discarding unsaved changes. Closing the app does not save a draft.
+
+The bypass field displays system entries separated by commas. It does not add or trim spaces, split on newlines, or discard empty entries. If the field is unchanged, the original system array is preserved exactly.
+
+## Implementation and limits
+
+- Services are identified internally by SystemConfiguration service ID, so duplicate names cannot redirect a save. The app does not use `networksetup` to write settings.
+- It reads network services and their `Proxies` protocol through SystemConfiguration. Saves use `SCPreferencesCreateWithAuthorization`, `SCNetworkProtocolSetConfiguration`, commit, and apply. The configuration is locked and checked against the original snapshot before writing.
+- Only the fields supported by this app are updated. Other proxy fields and the target service's existing authentication settings are preserved. Copying does not transfer proxy credentials or Keychain passwords.
+- The app is not sandboxed because it edits system network preferences. macOS handles authorization; the app does not store administrator credentials or run as root.
+- A VPN or Network Extension service can be edited only if it exposes a proxy protocol through SystemConfiguration. The app cannot edit configuration kept private by another VPN app.
+- A disabled service marker shows its configured enabled state, not whether the VPN is currently connected.
+- Save and apply are separate system operations. If save succeeds but apply fails, the app reports that the configuration was saved; refresh to inspect it. Some VPNs or apps may need to reconnect or restart to adopt a change. A system reboot is not generally required.
+- System proxy settings are separate from shell variables such as `http_proxy`. Whether an app honors the system proxy depends on its network implementation.
+
+## Verify
+
+```sh
+swift test
+swift run ServiceProxy --list-services
+```
+
+`--list-services` is read-only and does not open a window. The tests cover configuration conversion, preservation of unsupported fields and bypass entries, copying without credentials, input validation, and Location filtering. Writing with administrator authorization has not been tested against a disposable network service.
+
+## References
+
+- [Enable Proxy When macOS VPN is On](https://hirozy.com/posts/enable-proxy-when-macos-vpn-is-on/) — motivation and examples of per-service proxy settings.
+- [Apple: SCPreferencesCreateWithAuthorization](https://developer.apple.com/documentation/systemconfiguration/scpreferencescreatewithauthorization(_:_:_:_:))
+- [Apple: Proxies protocol](https://developer.apple.com/documentation/systemconfiguration/kscnetworkprotocoltypeproxies)
