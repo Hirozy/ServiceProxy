@@ -28,7 +28,54 @@ struct ServiceProxyApp: App {
         .windowToolbarStyle(.unified)
         .defaultSize(width: 900, height: 740)
         .commands {
+            SidebarCommands()
+            #if compiler(>=6.0)
+            if #available(macOS 15, *) {
+                FindServiceCommands()
+            }
+            #endif
             CommandGroup(replacing: .newItem) { }
         }
+
+        Settings {
+            DisplaySettings()
+        }
+    }
+}
+
+private struct FindServiceKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+extension FocusedValues {
+    var findService: (() -> Void)? {
+        get { self[FindServiceKey.self] }
+        set { self[FindServiceKey.self] = newValue }
+    }
+}
+
+private struct FindServiceCommands: Commands {
+    @FocusedValue(\.findService) private var findService
+
+    var body: some Commands {
+        CommandGroup(after: .pasteboard) {
+            Button("Find Service…") { findService?() }
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(findService == nil)
+        }
+    }
+}
+
+struct DisplaySettings: View {
+    @AppStorage("showProxySummary") private var showProxySummary = true
+
+    var body: some View {
+        Form {
+            Section("Sidebar") {
+                Toggle("Show proxy summaries under service names", isOn: $showProxySummary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 420, height: 120)
     }
 }

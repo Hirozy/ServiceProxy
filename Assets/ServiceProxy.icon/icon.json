@@ -1,0 +1,24 @@
+{
+  "fill": { "automatic-gradient": "extended-srgb:0.965,0.975,0.99,1.0" },
+  "groups": [
+    {
+      "name": "Settings",
+      "layers": [
+        { "image-name": "Gear.svg", "name": "Gear" }
+      ],
+      "shadow": { "kind": "layer-color", "opacity": 0.35 },
+      "specular": true,
+      "translucency": { "enabled": true, "value": 0.2 }
+    },
+    {
+      "name": "Proxy",
+      "layers": [
+        { "image-name": "Relay.svg", "name": "Relay" }
+      ],
+      "shadow": { "kind": "layer-color", "opacity": 0.45 },
+      "specular": true,
+      "translucency": { "enabled": true, "value": 0.18 }
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}

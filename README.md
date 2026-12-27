@@ -4,7 +4,7 @@ Service Proxy is a small macOS SwiftUI app for viewing and editing proxy setting
 
 ## Build and run
 
-Requires macOS 13 or later and Xcode or the Swift toolchain. There are no third-party dependencies.
+Requires macOS 13 or later. Use Xcode 27 to build with the macOS 27 SDK. The app uses native SwiftUI controls and a unified toolbar so the system provides Liquid Glass on recent releases. There are no third-party dependencies.
 
 ```sh
 make
@@ -17,7 +17,7 @@ open "dist/Service Proxy.app"
 | `make debug` | Build `dist/debug/Service Proxy.app` |
 | `make clean` | Remove the generated `.build` and `dist` directories |
 
-You can also open `Package.swift` in Xcode and run the `ServiceProxy` scheme. Local builds are ad-hoc signed. Distribution to other Macs requires Developer ID signing and notarization.
+You can also open `Package.swift` in Xcode and run the `ServiceProxy` scheme. The Makefile checks the linked SDK and deployment target, then packages the app. With Xcode 26 or later, it compiles the layered Icon Composer artwork and a legacy icon. Toolchains without Icon Composer support use the PNG instead. Local builds are ad-hoc signed. Distribution to other Macs requires Developer ID signing and notarization.
 
 ## Use
 
@@ -25,7 +25,11 @@ You can also open `Package.swift` in Xcode and run the `ServiceProxy` scheme. Lo
 2. Use **Use proxy settings for this service** to enable or disable its Proxies protocol. Edit HTTP, HTTPS, SOCKS, PAC, auto-discovery, and bypass settings. **Copy From…** can copy settings from a service in any Location into the current draft; the menu groups services by Location.
 3. Click **Apply** (⌘S) to save. macOS may request administrator authorization. Copying and editing alone do not change the system configuration.
 
-**Revert** discards the current draft. **Refresh** reads the system configuration again. Switching services or Locations, or refreshing, prompts before discarding unsaved changes. Closing the app does not save a draft.
+**Revert** discards the current draft. **Refresh** (⌘R) reads the system configuration again. Switching services or Locations, or refreshing, prompts before discarding unsaved changes. Closing the app does not save a draft.
+
+Search the current Location by service name or interface type. Filtering keeps your active draft, even if the selected service is hidden. On macOS 15 or later, **Find Service** (⌘F) reveals the sidebar and focuses search.
+
+Use the toolbar or **View → Show Sidebar** (⌃⌘S) to restore the sidebar. The app remembers its visibility across launches. **Settings** (⌘,) lets you hide proxy summaries in the service list.
 
 The bypass field displays system entries separated by commas. It does not add or trim spaces, split on newlines, or discard empty entries. If the field is unchanged, the original system array is preserved exactly.
 
